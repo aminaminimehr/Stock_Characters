@@ -60,12 +60,15 @@ else:
     print("Pulling comp.fundq (rdq events)...", flush=True)
     fundq_sql = """
         SELECT c.gvkey,
+               c.sic,
                f.datadate,
-               f.rdq,
-               c.sic
+               f.rdq
         FROM comp.company AS c
         JOIN comp.fundq AS f ON c.gvkey = f.gvkey
-        WHERE f.indfmt = 'INDL' AND f.datafmt = 'STD' AND f.popsrc = 'D' AND f.consol = 'C'
+        WHERE f.indfmt = 'INDL' 
+          AND f.datafmt = 'STD' 
+          AND f.popsrc = 'D' 
+          AND f.consol = 'C'
           AND f.ibq IS NOT NULL
           AND f.datadate >= DATE '1975-01-01'
     """

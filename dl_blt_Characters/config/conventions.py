@@ -28,6 +28,10 @@ SIC_SOURCE = "comp_company"
 ANNUAL_ROLLING_START_LAG = 7
 ANNUAL_ROLLING_END_LAG = 20
 
+# Keep signal month t only if permno is in CRSP exchcd 1-3 in month t - ANNUAL_UNIVERSE_LAG.
+# Lag 1 matches datashare rows that run through last_CRSP_month + 1.
+ANNUAL_UNIVERSE_LAG = 1
+
 # Green quarterly expansion window (months relative to monthly signal date).
 QUARTERLY_MONTH_START_LAG = -10
 QUARTERLY_MONTH_END_LAG = -5

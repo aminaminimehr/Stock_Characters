@@ -9,7 +9,7 @@ There is **no** wrapper or orchestrator — run scripts manually in the order be
 | Path | Purpose |
 |------|---------|
 | `config/` | Hardcoded conventions, winsor lists, FF49 ranges |
-| `annual/` | Green annual + HXZ (`bm`, `operprof`, `bm_ia`) |
+| `annual/` | Green annual + HXZ (`bm`, `operprof`, `bm_ia`); see `docs/gkx/annual_builder_vs_datashare_report.md` |
 | `quarterly/` | Green quarterly Compustat characters |
 | `monthly/` | Green monthly CRSP characters |
 | `daily_monthly/` | CRSP daily → monthly aggregates |

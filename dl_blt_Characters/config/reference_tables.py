@@ -8,7 +8,7 @@ from config.ff49_ranges import FF49_RANGES
 
 GREEN_SIN_NAICS = {
     "7132", "71312", "713210", "71329", "713290", "72112", "721120",
-}
+} #This is the SIC codes for industries in tobacco/brewery ranges OR its NAICS code is in the casino/gambling set.
 
 GREEN_CPI_BY_FYEAR = {
     1974: 49.3, 1975: 53.8, 1976: 56.9, 1977: 60.6, 1978: 65.2, 1979: 72.6,
@@ -20,7 +20,7 @@ GREEN_CPI_BY_FYEAR = {
     2010: 218.056, 2011: 224.939, 2012: 229.594, 2013: 229.17, 2014: 229.91,
     2015: 236.53, 2016: 240.007, 2017: 245.120, 2018: 251.107, 2019: 255.657,
     2020: 258.811, 2021: 270.970, 2022: 292.655, 2023: 304.702,
-}
+} # CPI is only used for the orgcap (Organizational Capital) character calculation and needs to be completed for after 2023.
 
 GREEN_TAX_RATE_BY_FYEAR = {
     year: rate

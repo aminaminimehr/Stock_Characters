@@ -1,6 +1,14 @@
-"""Build all Green annual + HXZ (bm, operprof, bm_ia) characters in one flat script."""
+"""Build all Green annual + HXZ (bm, operprof, bm_ia) characters in one flat script.
+
+Datashare alignment (see docs/gkx/annual_builder_vs_datashare_report.md):
+  - Zero-padded SAS-style sic2; capx imputed before firm-level lags for pchcapx/grcapx.
+  - bm without be/bm>0 filters; bm_ia mean on full June plateau, then CRSP universe filter.
+  - Delisted carry-forward dropped via exchcd 1-3 active universe (ANNUAL_UNIVERSE_LAG).
+  - Firm-level lags for cfp (does not reproduce SAS cross-firm lag() bug).
+"""
 from __future__ import annotations
 
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -16,6 +24,7 @@ if str(PIPELINE_ROOT) not in sys.path:
 from config.conventions import (  # noqa: E402
     ANNUAL_ROLLING_END_LAG,
     ANNUAL_ROLLING_START_LAG,
+    ANNUAL_UNIVERSE_LAG,
     CACHE_DIR,
     CHARACTERS_DIR,
     CRSP_EXCHCD,
@@ -72,10 +81,61 @@ def add_one_month(yyyymm: int) -> int:
     return next_year * 100 + next_month
 
 
-#######################################################################################################################
-# Connect to WRDS                                                                                                     #
-#######################################################################################################################
-conn = wrds.Connection()
+def load_active_universe_exchcd():
+    """(permno, signal_yyyymm) for exchcd 1-3 months with valid CRSP price."""
+    if _active_universe_cache.exists():
+        return pd.read_parquet(_active_universe_cache)
+    if _active_universe_seed.exists():
+        print(f"Seeding active universe cache from {_active_universe_seed}", flush=True)
+        shutil.copy2(_active_universe_seed, _active_universe_cache)
+        return pd.read_parquet(_active_universe_cache)
+    print("Pulling exchcd-1-3 active CRSP monthly universe (no shrcd filter)...", flush=True)
+    crsp = wrds_query(
+        get_wrds(),
+        f"""
+        SELECT m.permno, m.date, m.prc
+        FROM crsp.msf AS m
+        JOIN crsp.msenames AS n
+          ON m.permno = n.permno
+         AND n.namedt <= m.date
+         AND m.date <= COALESCE(n.nameendt, DATE '9999-12-31')
+        WHERE n.exchcd IN ({CRSP_EXCHCD})
+          AND m.date >= DATE '{SAMPLE_START}'
+        """,
+    )
+    crsp["date"] = pd.to_datetime(crsp["date"])
+    crsp = crsp.dropna(subset=["prc"])
+    crsp = crsp[crsp["prc"].abs() > 0].copy()
+    crsp["signal_yyyymm"] = crsp["date"].dt.year * 100 + crsp["date"].dt.month
+    crsp["permno"] = pd.to_numeric(crsp["permno"], errors="coerce").astype("Int64")
+    active = crsp[["permno", "signal_yyyymm"]].drop_duplicates().reset_index(drop=True)
+    active.to_parquet(_active_universe_cache, index=False)
+    print(f"Cached active universe -> {_active_universe_cache} ({len(active):,} rows)", flush=True)
+    return active
+
+
+def signal_month_universe(active: pd.DataFrame, lag_months: int) -> pd.DataFrame:
+    """Map CRSP-active months to signal_yyyymm rows to keep (lag_months=1 -> in CRSP previous month)."""
+    u = active[["permno", "signal_yyyymm"]].drop_duplicates().copy()
+    if lag_months == 0:
+        return u
+    y = u["signal_yyyymm"] // 100
+    mo = u["signal_yyyymm"] % 100
+    mi = y * 12 + mo - 1 + lag_months
+    u["signal_yyyymm"] = ((mi // 12) * 100 + (mi % 12 + 1)).astype(int)
+    return u
+
+
+_wrds_conn = None
+
+
+def get_wrds():
+    """Open WRDS only when a cache miss requires a pull."""
+    global _wrds_conn
+    if _wrds_conn is None:
+        _wrds_conn = wrds.Connection()
+    return _wrds_conn
+
 
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 CHARACTERS_DIR.mkdir(parents=True, exist_ok=True)
@@ -110,15 +170,18 @@ FIRST_YEAR_NULL = [
     "pchcapx", "pchsaleinv", "pchquick", "obklg", "chobklg",
     "pchsale_pchinvt", "pchsale_pchrect", "pchgm_pchsale", "pchsale_pchxsga",
     "divi", "divo", "rd",
-]
-IA_FIRST_YEAR_NULL = ["chpmia", "chempia", "pchcapx_ia"]
+] # These characters use lagged values, so we predetermine them to pu np.nan for their values on the first year. 
+IA_FIRST_YEAR_NULL = ["chpmia", "chempia"]
 
 _funda_cache = CACHE_DIR / "annual_funda.parquet"
 _orgcap_cache = CACHE_DIR / "annual_orgcap_lookup.parquet"
-_age_cache = CACHE_DIR / "annual_age_lookup.parquet"
 _ccm_cache = CACHE_DIR / "annual_ccm_links.parquet"
 _crsp_dec_me_cache = CACHE_DIR / "annual_crsp_dec_me.parquet"
+_dec_me_seed = CACHE_DIR / "annual_60_hxz_crsp_dec_me_noshrcd.parquet"
 _crsp_monthly_cache = CACHE_DIR / "annual_crsp_monthly.parquet"
+_excess_msf_cache = CACHE_DIR / "excess_msf.parquet"
+_active_universe_cache = CACHE_DIR / "annual_active_universe.parquet"
+_active_universe_seed = CACHE_DIR / "annual_60_hxz_active_universe.parquet"
 
 _sample_date_filter = f"f.datadate >= DATE '{SAMPLE_START}'"
 if SAMPLE_END:
@@ -133,7 +196,7 @@ if _funda_cache.exists():
 else:
     print("Pulling comp.funda (all Green annual fields)...", flush=True)
     comp = wrds_query(
-        conn,
+        get_wrds(),
         f"""
         SELECT c.gvkey, f.datadate, f.fyear, c.sic, c.naics,
                f.sale, f.revt, f.cogs, f.xsga, f.dp, f.xrd, f.xad,
@@ -154,22 +217,19 @@ else:
     print(f"Cached funda -> {_funda_cache} ({len(comp):,} rows)", flush=True)
 
 comp["datadate"] = pd.to_datetime(comp["datadate"])
-sic_str = (
-    pd.to_numeric(comp["sic"], errors="coerce")
-    .astype("Int64")
-    .astype(str)
-    .str.replace("<NA>", "", regex=False)
-)
-comp["sic2"] = sic_str.str[:2].replace("", np.nan)
+sic_num = pd.to_numeric(comp["sic"], errors="coerce")
+sic_str = sic_num.astype("Int64").astype(str).str.replace("<NA>", "", regex=False)
+comp["sic2"] = sic_str.str.zfill(4).str[:2].where(sic_num.notna())
 comp = (
     comp.sort_values(["gvkey", "datadate"])
     .drop_duplicates(["gvkey", "datadate"], keep="last")
     .sort_values(["gvkey", "datadate"])
     .reset_index(drop=True)
 )
+comp["age"] = comp.groupby("gvkey").cumcount() + 1
 
 #######################################################################################################################
-#                                           Orgcap & Age Lookups                                                        #
+#                                           Orgcap lookup                                                               #
 #######################################################################################################################
 if _orgcap_cache.exists():
     orgcap_lookup = pd.read_parquet(_orgcap_cache)
@@ -177,14 +237,15 @@ else:
     # TODO: explain why orgcap is needed here even though the same data has been downloaded previously from compustat block
     print("Pulling orgcap history (xsga, at)...", flush=True)
     orgcap_hist = wrds_query(
-        conn,
+        get_wrds(),
         f"""
         SELECT c.gvkey, f.datadate, f.fyear, f.xsga, f.at
         FROM comp.company AS c
         JOIN comp.funda AS f ON c.gvkey = f.gvkey
         WHERE {ANNUAL_COMPUSTAT_WHERE}
         """,
-    )
+    ) # xsga : Selling, General, and Administrative Expenses
+      # at   : Total Assets
     orgcap_hist["datadate"] = pd.to_datetime(orgcap_hist["datadate"])
     orgcap_hist = (
         orgcap_hist.sort_values(["gvkey", "datadate"])
@@ -195,7 +256,7 @@ else:
     orgcap_hist["avg_at"] = (orgcap_hist["at"] + orgcap_hist["lag_at"]) / 2
     # TODO: add comment to explain GREEN_CPI_BY_FYEAR
     orgcap_hist["cpi"] = orgcap_hist["fyear"].map(GREEN_CPI_BY_FYEAR)
-    orgcap_hist["xsga_cpi"] = safe_divide(orgcap_hist["xsga"], orgcap_hist["cpi"])
+    orgcap_hist["xsga_cpi"] = safe_divide(orgcap_hist["xsga"], orgcap_hist["cpi"]) 
     orgcap_parts = []
     # TODO: add comments to the following for loop
     for _, grp in orgcap_hist.groupby("gvkey", sort=False):
@@ -220,37 +281,8 @@ else:
     orgcap_lookup.to_parquet(_orgcap_cache, index=False)
     print(f"Cached orgcap lookup -> {_orgcap_cache}", flush=True)
 
-if _age_cache.exists():
-    age_lookup = pd.read_parquet(_age_cache)
-else:
-    print("Pulling age lookup (gvkey x datadate count)...", flush=True)
-    age_hist = wrds_query(
-        conn,
-        f"""
-        SELECT c.gvkey, f.datadate
-        FROM comp.company AS c
-        JOIN comp.funda AS f ON c.gvkey = f.gvkey
-        WHERE {ANNUAL_COMPUSTAT_WHERE}
-        """,
-    )
-    age_hist["datadate"] = pd.to_datetime(age_hist["datadate"])
-    age_hist = (
-        age_hist.sort_values(["gvkey", "datadate"])
-        .drop_duplicates(["gvkey", "datadate"], keep="last")
-        .sort_values(["gvkey", "datadate"])
-    )
-    age_hist["age"] = age_hist.groupby("gvkey").cumcount() + 1
-    age_lookup = age_hist[["gvkey", "datadate", "age"]]
-    age_lookup.to_parquet(_age_cache, index=False)
-    print(f"Cached age lookup -> {_age_cache}", flush=True)
-
 comp = comp.merge(
     orgcap_lookup.drop_duplicates(["gvkey", "datadate"], keep="last"),
-    on=["gvkey", "datadate"],
-    how="left",
-)
-comp = comp.merge(
-    age_lookup.drop_duplicates(["gvkey", "datadate"], keep="last"),
     on=["gvkey", "datadate"],
     how="left",
 )
@@ -345,9 +377,10 @@ impute_capx_mask = comp["capx"].isna() & (firm_count >= 1)
 comp.loc[impute_capx_mask, "capx"] = (
     comp.loc[impute_capx_mask, "ppent"] - comp.loc[impute_capx_mask, "lag_ppent"]
 )
-comp["grcapx"] = safe_divide(comp["capx"] - comp["lag2_capx"], comp["lag2_capx"])
-valid_lag_capx = comp["lag_capx"].where(comp["lag_capx"] > 0)
-comp["pchcapx"] = safe_divide(comp["capx"] - valid_lag_capx, valid_lag_capx)
+lag_capx_imp = comp.groupby("gvkey")["capx"].shift(1)
+lag2_capx_imp = comp.groupby("gvkey")["capx"].shift(2)
+comp["pchcapx"] = safe_divide(comp["capx"] - lag_capx_imp, lag_capx_imp)
+comp["grcapx"] = safe_divide(comp["capx"] - lag2_capx_imp, lag2_capx_imp)
 act_i = comp["act"].where(comp["act"].notna(), comp["che"] + comp["rect"] + comp["invt"])
 lct_i = comp["lct"].where(comp["lct"].notna(), comp["ap"])
 lag_act_i = comp["lag_act"].where(
@@ -498,7 +531,7 @@ if _ccm_cache.exists():
 else:
     print("Pulling CCM link table...", flush=True)
     ccm = wrds_query(
-        conn,
+        get_wrds(),
         """
         SELECT gvkey, lpermno AS permno, lpermco AS permco, linkdt, linkenddt, linktype
         FROM crsp.ccmxpf_linktable
@@ -535,7 +568,7 @@ industry_sales = grouped["sale"].transform("sum")
 linked["sales_share_sq"] = (linked["sale"] / industry_sales.replace(0, np.nan)) ** 2
 linked["herf"] = grouped["sales_share_sq"].transform("sum")
 linked.loc[linked.groupby("gvkey").cumcount() < 2, ["chato", "chatoia"]] = np.nan
-linked.loc[linked.groupby("gvkey").cumcount() == 0, ["chpmia", "chempia", "pchcapx_ia"]] = np.nan
+linked.loc[linked.groupby("gvkey").cumcount() == 0, ["chpmia", "chempia"]] = np.nan
 
 annual_ids = ["permno", "permco", "gvkey", "datadate", "sic", "fyear"]
 green_annual = linked[annual_ids + GREEN_ANNUAL_CHARS].copy()
@@ -564,17 +597,7 @@ green_monthly = (
 #######################################################################################################################
 print("Building HXZ bm and operprof...", flush=True)
 
-hxz_ccm = wrds_query(
-    conn,
-    """
-    SELECT gvkey, lpermno AS permno, lpermco AS permco,
-           linktype, linkprim, linkdt, linkenddt
-    FROM crsp.ccmxpf_linktable
-    WHERE linktype LIKE 'L%%'
-      AND linkprim IN ('P', 'C')
-      AND lpermno IS NOT NULL
-    """,
-)
+hxz_ccm = ccm.copy()
 hxz_ccm["linkdt"] = pd.to_datetime(hxz_ccm["linkdt"])
 hxz_ccm["linkenddt"] = pd.to_datetime(hxz_ccm["linkenddt"])
 
@@ -592,8 +615,8 @@ stockholders_equity = stockholders_equity.fillna(hxz_funda["ceq"] + preferred)
 stockholders_equity = stockholders_equity.fillna(hxz_funda["at"] - hxz_funda["lt"])
 hxz_funda["book_equity"] = (stockholders_equity + hxz_funda["txditc"].fillna(0) - preferred) * 1000
 
-# bm panel
-bm_comp = hxz_funda[hxz_funda["book_equity"] > 0].copy()
+# bm panel (datashare keeps negative/zero bm; no be>0 filter)
+bm_comp = hxz_funda[hxz_funda["book_equity"].notna()].copy()
 bm_comp["calendar_year"] = bm_comp["datadate"].dt.year
 bm_comp = (
     bm_comp.sort_values(["gvkey", "calendar_year", "datadate"])
@@ -612,10 +635,13 @@ bm_linked = (
 
 if _crsp_dec_me_cache.exists():
     dec_me = pd.read_parquet(_crsp_dec_me_cache)
+elif _dec_me_seed.exists():
+    print(f"Loading December ME seed -> {_dec_me_seed}", flush=True)
+    dec_me = pd.read_parquet(_dec_me_seed)
 else:
     print("Pulling December CRSP market equity...", flush=True)
     crsp_dec = wrds_query(
-        conn,
+        get_wrds(),
         f"""
         SELECT m.permno, m.permco, m.date, m.prc, m.shrout
         FROM crsp.msf AS m
@@ -639,7 +665,7 @@ else:
 
 bm_panel = bm_linked.merge(dec_me, on=["permco", "calendar_year"], how="inner")
 bm_panel["bm"] = bm_panel["book_equity"] / bm_panel["market_equity"]
-bm_panel = bm_panel[bm_panel["bm"] > 0].copy()
+bm_panel = bm_panel[bm_panel["bm"].notna()].copy()
 bm_panel = (
     bm_panel.sort_values(["permno", "datadate", "market_equity"], ascending=[True, True, False])
     .drop_duplicates(["permno", "datadate"], keep="first")
@@ -741,15 +767,32 @@ panel = panel.merge(
     how="outer",
 )
 
+print("Applying CRSP active-universe filter...", flush=True)
+universe = signal_month_universe(load_active_universe_exchcd(), ANNUAL_UNIVERSE_LAG)
+universe["permno"] = pd.to_numeric(universe["permno"], errors="coerce").astype("Int64")
+panel["permno"] = pd.to_numeric(panel["permno"], errors="coerce").astype("Int64")
+before_univ = len(panel)
+panel = panel.merge(universe, on=["permno", "signal_yyyymm"], how="inner")
+print(f"  rows after universe filter: {len(panel):,} (dropped {before_univ - len(panel):,})", flush=True)
+
 if _crsp_monthly_cache.exists():
     crsp_monthly = pd.read_parquet(_crsp_monthly_cache)
+elif _excess_msf_cache.exists():
+    print(f"Building CRSP monthly alignment from {_excess_msf_cache}...", flush=True)
+    crsp_monthly = pd.read_parquet(_excess_msf_cache, columns=["permno", "date", "exchcd", "shrcd"])
+    crsp_monthly["signal_yyyymm"] = (
+        crsp_monthly["date"].dt.year * 100 + crsp_monthly["date"].dt.month
+    ).astype(int)
+    crsp_monthly = crsp_monthly.sort_values(["permno", "date"]).drop_duplicates(
+        ["permno", "signal_yyyymm"], keep="last"
+    )
 else:
     print("Pulling CRSP monthly for alignment...", flush=True)
     _crsp_date_filter = f"m.date >= DATE '{SAMPLE_START}'"
     if SAMPLE_END:
         _crsp_date_filter += f" AND m.date <= DATE '{SAMPLE_END}'"
     crsp_monthly = wrds_query(
-        conn,
+        get_wrds(),
         f"""
         SELECT m.permno, m.permco, m.date, n.exchcd, n.shrcd
         FROM crsp.msf AS m
@@ -767,8 +810,12 @@ else:
     crsp_monthly.to_parquet(_crsp_monthly_cache, index=False)
     print(f"Cached CRSP monthly -> {_crsp_monthly_cache}", flush=True)
 
+align_cols = ["permno", "signal_yyyymm", "date", "exchcd", "shrcd"]
+if "permco" in crsp_monthly.columns:
+    align_cols.insert(2, "permco")
+align_cols = [c for c in align_cols if c in crsp_monthly.columns]
 panel = panel.merge(
-    crsp_monthly[["permno", "signal_yyyymm", "permco", "date", "exchcd", "shrcd"]],
+    crsp_monthly[align_cols],
     on=["permno", "signal_yyyymm"],
     how="left",
     suffixes=("", "_crsp"),
