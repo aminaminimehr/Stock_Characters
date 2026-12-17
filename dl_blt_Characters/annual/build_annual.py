@@ -533,7 +533,7 @@ else:
     ccm = wrds_query(
         get_wrds(),
         """
-        SELECT gvkey, lpermno AS permno, lpermco AS permco, linkdt, linkenddt, linktype
+        SELECT gvkey, lpermno AS permno, lpermco AS permco, linkdt, linkenddt, linktype, linkprim
         FROM crsp.ccmxpf_linktable
         WHERE linktype LIKE 'L%%'
           AND linkprim IN ('P', 'C')
@@ -542,6 +542,25 @@ else:
     )
     ccm.to_parquet(_ccm_cache, index=False)
     print(f"Cached CCM links -> {_ccm_cache}", flush=True)
+
+# Backfill linkprim for caches written before it was added to the SELECT.
+if "linkprim" not in ccm.columns:
+    print("Cached CCM lacks linkprim; pulling it...", flush=True)
+    lp = wrds_query(
+        get_wrds(),
+        """
+        SELECT gvkey, lpermno AS permno, linkdt, linkenddt, linkprim
+        FROM crsp.ccmxpf_linktable
+        WHERE linktype LIKE 'L%%'
+          AND linkprim IN ('P', 'C')
+          AND lpermno IS NOT NULL
+        """,
+    )
+    lp["linkdt"] = pd.to_datetime(lp["linkdt"])
+    lp["linkenddt"] = pd.to_datetime(lp["linkenddt"])
+    ccm = ccm.merge(lp, on=["gvkey", "permno", "linkdt", "linkenddt"], how="left")
+    ccm.to_parquet(_ccm_cache, index=False)
+    print(f"  re-cached CCM with linkprim -> {_ccm_cache}", flush=True)
 
 ccm["linkdt"] = pd.to_datetime(ccm["linkdt"])
 ccm["linkenddt"] = pd.to_datetime(ccm["linkenddt"])
