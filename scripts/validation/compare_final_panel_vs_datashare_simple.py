@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[2]
-PANEL = ROOT / "dl_blt_Characters" / "outputs" / "panel" / "final_panel_dl_blt.csv"
+PANEL = ROOT / "dl_blt_Characters" / "outputs" / "panel" / "final_panel.csv"
 DATASHARE = ROOT / "Supplementary_assistive_files" / "datashare.csv"
 OUT_MD = ROOT / "docs" / "gkx" / "final_panel_vs_datashare_simple.md"
 OUT_CSV = ROOT / "docs" / "gkx" / "final_panel_vs_datashare_simple.csv"

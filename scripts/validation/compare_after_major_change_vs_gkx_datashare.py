@@ -37,10 +37,10 @@ import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_PANEL = ROOT / "outputs" / "panels" / "final_panel_dl_blt.csv"
+DEFAULT_PANEL = ROOT / "dl_blt_Characters" / "outputs" / "panel" / "final_panel.csv"
 DEFAULT_DATASHARE = ROOT / "Supplementary_assistive_files" / "datashare.csv"
-OUT_CSV = ROOT / "docs" / "gkx" / "panel_gkx_datashare_after_major_change.csv"
-OUT_MD = ROOT / "docs" / "gkx" / "panel_gkx_datashare_after_major_change.md"
+OUT_CSV = ROOT / "docs" / "gkx" / "panel_gkx_datashare_after_major_change_sad.csv"
+OUT_MD = ROOT / "docs" / "gkx" / "panel_gkx_datashare_after_major_change_sad.md"
 
 MIN_PAIRS = 50
 LOW_RHO_THRESHOLD = 0.5  # downside cut: share of months whose monthly Spearman < this
