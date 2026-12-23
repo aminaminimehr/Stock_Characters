@@ -619,6 +619,37 @@ green_monthly = (
     .drop_duplicates(["permno", "signal_yyyymm"], keep="last")
 )
 
+
+def expand_rolling_annual(df, value_cols):
+    """Expand annual to monthly using the same rolling lag as Green characters
+    (ANNUAL_ROLLING_START_LAG..ANNUAL_ROLLING_END_LAG months after datadate).
+
+    This is fiscal-year-end-agnostic: it adds months to the actual datadate,
+    matching Green's SAS line 484 (intnx('MONTH',datadate,7)<=b.date<intnx('MONTH',datadate,20)).
+    Previously this used a December-centric June(fyear+1) expansion that was
+    misaligned for non-December fiscal year-ends.
+    """
+    df = df.copy()
+    df["datadate"] = pd.to_datetime(df["datadate"])
+    id_cols = ["permno", "permco", "gvkey", "datadate", "sic", "fyear"]
+    value_cols = [c for c in value_cols if c not in id_cols]
+    chunks = []
+    for month_lag in range(ANNUAL_ROLLING_START_LAG, ANNUAL_ROLLING_END_LAG):
+        chunk = df.copy()
+        signal_dates = (
+            chunk["datadate"] + pd.DateOffset(months=month_lag)
+        ).dt.to_period("M").dt.to_timestamp("M")
+        chunk["signal_yyyymm"] = (signal_dates.dt.year * 100 + signal_dates.dt.month).astype(int)
+        chunk["target_yyyymm"] = chunk["signal_yyyymm"].map(add_one_month)
+        chunks.append(chunk)
+    out = pd.concat(chunks, ignore_index=True)
+    out = (
+        out.sort_values(["permno", "signal_yyyymm", "datadate"])
+        .drop_duplicates(["permno", "signal_yyyymm"], keep="last")
+    )
+    return out
+
+
 #######################################################################################################################
 #                                              HXZ Block (bm, operprof)                                               #
 #######################################################################################################################
@@ -777,37 +808,6 @@ operprof_annual = (
 #                                         HXZ Rolling Expansion & bm_ia                                                   #
 #######################################################################################################################
 print("Expanding HXZ bm/operprof (rolling 7-20 months after datadate)...", flush=True)
-
-
-def expand_rolling_annual(df, value_cols):
-    """Expand annual to monthly using the same rolling lag as Green characters
-    (ANNUAL_ROLLING_START_LAG..ANNUAL_ROLLING_END_LAG months after datadate).
-
-    This is fiscal-year-end-agnostic: it adds months to the actual datadate,
-    matching Green's SAS line 484 (intnx('MONTH',datadate,7)<=b.date<intnx('MONTH',datadate,20)).
-    Previously this used a December-centric June(fyear+1) expansion that was
-    misaligned for non-December fiscal year-ends.
-    """
-    df = df.copy()
-    df["datadate"] = pd.to_datetime(df["datadate"])
-    id_cols = ["permno", "permco", "gvkey", "datadate", "sic", "fyear"]
-    value_cols = [c for c in value_cols if c not in id_cols]
-    chunks = []
-    for month_lag in range(ANNUAL_ROLLING_START_LAG, ANNUAL_ROLLING_END_LAG):
-        chunk = df.copy()
-        signal_dates = (
-            chunk["datadate"] + pd.DateOffset(months=month_lag)
-        ).dt.to_period("M").dt.to_timestamp("M")
-        chunk["signal_yyyymm"] = (signal_dates.dt.year * 100 + signal_dates.dt.month).astype(int)
-        chunk["target_yyyymm"] = chunk["signal_yyyymm"].map(add_one_month)
-        chunks.append(chunk)
-    out = pd.concat(chunks, ignore_index=True)
-    out = (
-        out.sort_values(["permno", "signal_yyyymm", "datadate"])
-        .drop_duplicates(["permno", "signal_yyyymm"], keep="last")
-    )
-    return out
-
 
 bm_monthly = bm_monthly[["permno", "signal_yyyymm", "target_yyyymm", "bm"]].copy()
 operprof_monthly = expand_rolling_annual(operprof_annual, ["operprof"])
