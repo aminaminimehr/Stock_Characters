@@ -8,6 +8,11 @@ Datashare alignment (see docs/gkx/annual_builder_vs_datashare_report.md):
   - All annual characters (Green + HXZ bm/operprof) use the same rolling expansion
     (ANNUAL_ROLLING_START_LAG..ANNUAL_ROLLING_END_LAG months after datadate), matching
     Green's SAS line 484. This is fiscal-year-end-agnostic (correct for non-December FYEs).
+  - bm is split into numerator (book_equity, fiscal year-end anchored) and denominator
+    (December ME, December anchored), each expanded separately with the rolling window,
+    then divided per month. This replicates datashare's two-step bm update for non-December
+    fiscal year-ends: the denominator rolls over in July (7 months after December), the
+    numerator rolls over 7 months after the fiscal year-end.
 """
 from __future__ import annotations
 
@@ -686,13 +691,50 @@ else:
     print(f"Cached December ME -> {_crsp_dec_me_cache}", flush=True)
 
 bm_panel = bm_linked.merge(dec_me, on=["permco", "calendar_year"], how="inner")
-bm_panel["bm"] = bm_panel["book_equity"] / bm_panel["market_equity"]
-bm_panel = bm_panel[bm_panel["bm"].notna()].copy()
+bm_panel = bm_panel[bm_panel["market_equity"].notna() & (bm_panel["market_equity"] > 0)].copy()
 bm_panel = (
     bm_panel.sort_values(["permno", "datadate", "market_equity"], ascending=[True, True, False])
     .drop_duplicates(["permno", "datadate"], keep="first")
 )
-bm_annual = bm_panel[["permno", "permco", "gvkey", "datadate", "sic", "fyear", "bm"]].copy()
+
+# Split bm timing: numerator (book_equity) anchored to fiscal year-end datadate,
+# denominator (market_equity = December ME) anchored to December 31 of the fiscal
+# year-end's calendar year. Expand each separately with the rolling 7-20 month
+# window, then merge on (permno, signal_yyyymm) and divide.
+# This replicates datashare's two-step bm update for non-December fiscal year-ends:
+# the denominator rolls over in July (7 months after December), the numerator rolls
+# over 7 months after the fiscal year-end. For December fiscal year-ends, both
+# roll over in July (one combined update).
+print("Expanding bm numerator (book_equity, fiscal year-end anchored)...", flush=True)
+be_annual = bm_panel[["permno", "permco", "gvkey", "datadate", "sic", "fyear", "book_equity"]].copy()
+be_monthly = expand_rolling_annual(be_annual, ["book_equity"])
+
+print("Expanding bm denominator (December ME, December anchored)...", flush=True)
+# Create a December 31 "datadate" for each (permno, calendar_year) row so the
+# rolling expansion anchors the denominator to December, not the fiscal year-end.
+me_annual = bm_panel[["permno", "permco", "gvkey", "datadate", "sic", "fyear", "calendar_year", "market_equity"]].copy()
+me_annual["me_datadate"] = pd.to_datetime(
+    me_annual["calendar_year"].astype(str) + "-12-31"
+)
+# Expand using me_datadate as the anchor (rename to datadate for the helper)
+me_for_expand = me_annual.rename(columns={"datadate": "_fye_datadate", "me_datadate": "datadate"})
+me_monthly = expand_rolling_annual(
+    me_for_expand[["permno", "permco", "gvkey", "datadate", "sic", "fyear", "market_equity"]],
+    ["market_equity"],
+)
+
+# Merge numerator and denominator on (permno, signal_yyyymm)
+bm_monthly = be_monthly[["permno", "signal_yyyymm", "target_yyyymm", "book_equity"]].merge(
+    me_monthly[["permno", "signal_yyyymm", "market_equity"]],
+    on=["permno", "signal_yyyymm"],
+    how="inner",
+)
+bm_monthly["bm"] = bm_monthly["book_equity"] / bm_monthly["market_equity"]
+bm_monthly = bm_monthly[bm_monthly["bm"].notna()].copy()
+bm_monthly = (
+    bm_monthly.sort_values(["permno", "signal_yyyymm"])
+    .drop_duplicates(["permno", "signal_yyyymm"], keep="last")
+)
 
 # operprof panel
 op_comp = hxz_funda.copy()
@@ -767,7 +809,7 @@ def expand_rolling_annual(df, value_cols):
     return out
 
 
-bm_monthly = expand_rolling_annual(bm_annual, ["bm"])
+bm_monthly = bm_monthly[["permno", "signal_yyyymm", "target_yyyymm", "bm"]].copy()
 operprof_monthly = expand_rolling_annual(operprof_annual, ["operprof"])
 
 bm_for_ia = bm_monthly[bm_monthly["bm"].notna()].copy()
