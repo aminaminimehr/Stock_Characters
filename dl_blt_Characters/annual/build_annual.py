@@ -755,7 +755,7 @@ me_monthly = expand_rolling_annual(
 )
 
 # Merge numerator and denominator on (permno, signal_yyyymm)
-bm_monthly = be_monthly[["permno", "signal_yyyymm", "target_yyyymm", "book_equity"]].merge(
+bm_monthly = be_monthly[["permno", "signal_yyyymm", "target_yyyymm", "sic", "book_equity"]].merge(
     me_monthly[["permno", "signal_yyyymm", "market_equity"]],
     on=["permno", "signal_yyyymm"],
     how="inner",
@@ -809,7 +809,7 @@ operprof_annual = (
 #######################################################################################################################
 print("Expanding HXZ bm/operprof (rolling 7-20 months after datadate)...", flush=True)
 
-bm_monthly = bm_monthly[["permno", "signal_yyyymm", "target_yyyymm", "bm"]].copy()
+bm_monthly = bm_monthly[["permno", "signal_yyyymm", "target_yyyymm", "sic", "bm"]].copy()
 operprof_monthly = expand_rolling_annual(operprof_annual, ["operprof"])
 
 bm_for_ia = bm_monthly[bm_monthly["bm"].notna()].copy()
