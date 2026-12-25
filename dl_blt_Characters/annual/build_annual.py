@@ -668,10 +668,9 @@ hxz_funda = comp[
 ].copy()
 
 preferred = hxz_funda["pstkrv"].fillna(hxz_funda["pstkl"]).fillna(hxz_funda["pstk"]).fillna(0)
-stockholders_equity = hxz_funda["seq"].copy()
-stockholders_equity = stockholders_equity.fillna(hxz_funda["ceq"] + preferred)
-stockholders_equity = stockholders_equity.fillna(hxz_funda["at"] - hxz_funda["lt"])
-hxz_funda["book_equity"] = (stockholders_equity + hxz_funda["txditc"].fillna(0) - preferred) * 1000
+# TEMP datashare-match check: use ceq+txditc-preferred (datashare numerator).
+# Economic FF/HXZ formula is seq-fallback + txditc - preferred; revert after the check.
+hxz_funda["book_equity"] = (hxz_funda["ceq"] + hxz_funda["txditc"].fillna(0) - preferred) * 1000
 
 # bm panel (datashare keeps negative/zero bm; no be>0 filter)
 bm_comp = hxz_funda[hxz_funda["book_equity"].notna()].copy()
