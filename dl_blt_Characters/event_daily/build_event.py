@@ -15,7 +15,8 @@ Baked-in conventions (from config/conventions.py):
   CRSP universe: exchcd IN (1, 2, 3); no shrcd filter
   fundq floor: datadate >= 1975-01-01
   annual SIC expansion lags: 7..19 months after fiscal datadate
-  quarterly event-to-monthly mapping: Green window -10/-5 months on datadate
+  quarterly event-to-monthly mapping: Green window -10/-5 months on rdq
+    (not datadate; announcement is later than fiscal quarter-end)
 """
 from __future__ import annotations
 
@@ -425,21 +426,23 @@ sic_monthly = sic_monthly[["permno", "signal_yyyymm", "sic"]]
 monthly = monthly.merge(sic_monthly, on=["permno", "signal_yyyymm"], how="left")
 
 #######################################################################################################################
-# Map quarterly event values onto monthly CRSP rows (Green window -10/-5 on datadate)
-# For each monthly row at date t, pick the most recent event with datadate in [t-10mo, t-5mo]
+# Map quarterly event values onto monthly CRSP rows (Green window -10/-5 on rdq)
+# For each monthly row at date t, pick the most recent event with rdq in [t-10mo, t-5mo]
+# rdq is the announcement date (later than fiscal datadate). Using datadate here put
+# ear/aeavol on months before the earnings were announced.
 #######################################################################################################################
 
-print("Mapping events to monthly CRSP (Green window -10/-5 on datadate)...", flush=True)
+print("Mapping events to monthly CRSP (Green window -10/-5 on rdq)...", flush=True)
 monthly = monthly.copy()
 monthly["date"] = pd.to_datetime(monthly["date"])
 monthly["permno"] = pd.to_numeric(monthly["permno"], errors="coerce").astype("int64")
 
-evt_map = evt[["permno", "datadate", "ear", "aeavol"]].copy()
+evt_map = evt[["permno", "datadate", "rdq", "ear", "aeavol"]].copy()
 evt_map["permno"] = pd.to_numeric(evt_map["permno"], errors="coerce").astype("int64")
-evt_map["datadate"] = pd.to_datetime(evt_map["datadate"])
+evt_map["rdq"] = pd.to_datetime(evt_map["rdq"])
 
 panel_parts = []
-evt_by_permno = {int(p): grp.sort_values("datadate") for p, grp in evt_map.groupby("permno", sort=False)}
+evt_by_permno = {int(p): grp.sort_values("rdq") for p, grp in evt_map.groupby("permno", sort=False)}
 for permno, m_grp in monthly.groupby("permno", sort=False):
     e_grp = evt_by_permno.get(int(permno))
     if e_grp is None or e_grp.empty:
@@ -447,7 +450,7 @@ for permno, m_grp in monthly.groupby("permno", sort=False):
     m_grp = m_grp.sort_values("date").copy()
     win_start = (pd.to_datetime(m_grp["date"]) + pd.DateOffset(months=-10)).dt.to_period("M").dt.to_timestamp("h")
     win_end = (pd.to_datetime(m_grp["date"]) + pd.DateOffset(months=-5)).dt.to_period("M").dt.to_timestamp("s")
-    e_dates = e_grp["datadate"].to_numpy(dtype="datetime64[ns]")
+    e_dates = e_grp["rdq"].to_numpy(dtype="datetime64[ns]")
     picked_idx = np.full(len(m_grp), -1, dtype=int)
     for i, (ws, we) in enumerate(zip(win_start.to_numpy(), win_end.to_numpy())):
         in_window = (e_dates >= ws) & (e_dates <= we)

@@ -1,0 +1,1 @@
+**EAR and AEAVOL** Each quarterly event has two dates: `datadate` (fiscal quarter-end) and `rdq` (earnings announcement). `rdq` is later than `datadate`, usually by about a month. The 5-to-10 month monthly offset is relative to **`rdq`**, not `datadate`. Using `datadate` put `ear`/`aeavol` on months before the announcement.
