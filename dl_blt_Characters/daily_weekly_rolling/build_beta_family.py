@@ -70,6 +70,7 @@ def add_one_month(yyyymm: int) -> int:
     return next_year * 100 + next_month
 
 
+# This function just builds the string that is used in the sql query on wrds to filter the data by date.
 def sql_date_filter(column: str, table_alias: str | None = None) -> str:
     col = f"{table_alias}.{column}" if table_alias else column
     parts = []
@@ -79,7 +80,7 @@ def sql_date_filter(column: str, table_alias: str | None = None) -> str:
         parts.append(f"{col} <= DATE '{SAMPLE_END}'")
     return " AND ".join(parts) if parts else "TRUE"
 
-
+# This function just builds the string that is used in the sql query on wrds to filter the data by exchange code.
 def crsp_exchcd_filter(table_alias: str = "n") -> str:
     codes = ", ".join(v.strip() for v in str(CRSP_EXCHCD).split(",") if v.strip())
     return f"{table_alias}.exchcd IN ({codes})"
@@ -98,7 +99,7 @@ def crsp_msf_sql() -> str:
           AND {sql_date_filter("date", "m")}
     """
 
-
+# This function shifts the dates by n months and aligns the result to the month start or end.
 def intnx_month(ts: pd.Series, n: int, alignment: str = "end") -> pd.Series:
     """Shift dates by n months; align to month start (``beg``) or end (``end``)."""
     shifted = pd.to_datetime(ts) + pd.DateOffset(months=n)
@@ -146,13 +147,14 @@ def _ols_multi_adj_r2(y: np.ndarray, xcols: list[np.ndarray]) -> float:
     n, k = len(y), len(xcols)
     return float(1 - (1 - r2) * (n - 1) / (n - k - 1)) if n > k + 1 and np.isfinite(r2) else np.nan
 
-
+# This function just builds the paths to the cached weekly returns. With the sample start and end dates.
 def _weekly_cache_paths() -> tuple[Path, Path]:
     end_tag = SAMPLE_END or "open"
     stem = f"weekly_returns_{SAMPLE_START}_{end_tag}"
     return CACHE_DIR / f"{stem}.pkl", CACHE_DIR / f"{stem}.parquet"
 
 
+#This function just prepares the raw crsp monthly panel and also add the target-yyyymm column.
 def prepare_monthly(crsp: pd.DataFrame) -> pd.DataFrame:
     crsp = crsp.sort_values(["permno", "date"]).copy()
     crsp["date"] = pd.to_datetime(crsp["date"])
@@ -161,7 +163,8 @@ def prepare_monthly(crsp: pd.DataFrame) -> pd.DataFrame:
     crsp["target_yyyymm"] = crsp["signal_yyyymm"].map(add_one_month)
     return crsp[crsp["ret"].notna()].copy()
 
-
+# This function uses the date of the final trading day of each week and calculates the return
+#  of that entire week. therefore for every trading day of that week we have that weeks return.
 def get_weekly_returns(conn, permnos: list[int]) -> pd.DataFrame:
     """Aggregate daily CRSP to week-ending Friday returns plus equal-weight market return."""
     pkl_path, parquet_path = _weekly_cache_paths()
@@ -191,12 +194,12 @@ def get_weekly_returns(conn, permnos: list[int]) -> pd.DataFrame:
     dsf["ret"] = pd.to_numeric(dsf["ret"], errors="coerce")
     dsf["wkdt"] = dsf["date"] + pd.to_timedelta(4 - dsf["date"].dt.dayofweek, unit="D")
 
-    log_ret = np.log1p(dsf["ret"])
+    log_ret = np.log1p(dsf["ret"]) #computes log(1 + x) for each daily return
     wk = log_ret.groupby([dsf["permno"], dsf["wkdt"]], sort=False).sum(min_count=1).reset_index(name="log_wkret")
-    wk["wkret"] = np.expm1(wk["log_wkret"])
+    wk["wkret"] = np.expm1(wk["log_wkret"]) #computes exp(x) - 1 for each weekly return
     wk = wk.drop(columns=["log_wkret"])
-    wk = wk[wk["wkdt"] >= "1975-01-01"].drop_duplicates(["permno", "wkdt"])
-    wk["ewret"] = wk.groupby("wkdt")["wkret"].transform("mean")
+    wk = wk[wk["wkdt"] >= "1953-01-01"].drop_duplicates(["permno", "wkdt"])
+    wk["ewret"] = wk.groupby("wkdt")["wkret"].transform("mean") #computes the equal-weighted weekly return for each week
 
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     with pkl_path.open("wb") as handle:
@@ -205,7 +208,9 @@ def get_weekly_returns(conn, permnos: list[int]) -> pd.DataFrame:
     print(f"Cached weekly returns -> {pkl_path} and {parquet_path}", flush=True)
     return wk
 
-
+# When we calculate the weekly retrun data from the daily crsp data we cache it to disk 
+# to avoid having to pull the data from wrds every time we run the script.
+# This function just loads the cached weekly returns from disk.
 def _load_weekly_returns_cache() -> pd.DataFrame:
     """Load weekly returns from disk (required in spawned worker processes on Windows)."""
     global _WEEKLY_RETURNS

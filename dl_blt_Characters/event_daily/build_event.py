@@ -7,13 +7,13 @@ Output characters (GKX datashare names):
            (event-window mean volume - pre-window mean volume) / pre-window mean volume
            event window: [-1, +1] BD around rdq; pre-window: [-30, -10] BD before rdq
 
-Sample note: rdq is only reliably populated from ~1975, so ear/aeavol exist from ~1975 onward.
+Sample note: rdq is only reliably populated from ~1972, so ear/aeavol exist from ~1972 onward.
 
 Baked-in conventions (from config/conventions.py):
   SAMPLE_START = 1950-01-01 (no SAMPLE_END upper bound)
   CCM: linktype LIKE 'L%%', linkprim IN ('P','C')
   CRSP universe: exchcd IN (1, 2, 3); no shrcd filter
-  fundq floor: datadate >= 1975-01-01
+  fundq floor: datadate >= 1953-01-01 (4-year margin before 1957 datashare start)
   annual SIC expansion lags: 7..19 months after fiscal datadate
   quarterly event-to-monthly mapping: Green window -10/-5 months on rdq
     (not datadate; announcement is later than fiscal quarter-end)
@@ -50,7 +50,7 @@ CHARACTERS_DIR.mkdir(parents=True, exist_ok=True)
 # WRDS tables:
 #   comp.company  (c): gvkey, sic
 #   comp.fundq    (f): gvkey, datadate, rdq
-# Filters: standard Compustat (INDL/STD/D/C), ibq IS NOT NULL, datadate >= 1975-01-01
+# Filters: standard Compustat (INDL/STD/D/C), ibq IS NOT NULL, datadate >= 1953-01-01
 #######################################################################################################################
 
 fundq_cache = CACHE_DIR / "event_fundq.parquet"
@@ -71,7 +71,7 @@ else:
           AND f.popsrc = 'D' 
           AND f.consol = 'C'
           AND f.ibq IS NOT NULL
-          AND f.datadate >= DATE '1975-01-01'
+          AND f.datadate >= DATE '1953-01-01'
     """
     for _attempt in range(2):
         try:
@@ -402,7 +402,7 @@ else:
 #######################################################################################################################
 # Expand annual SIC to monthly signal months: lags 7..19 months after fiscal datadate
 #######################################################################################################################
-
+# this part is done to 
 annual_sic = annual_sic.copy()
 annual_sic["datadate"] = pd.to_datetime(annual_sic["datadate"])
 sic_expanded_chunks = []

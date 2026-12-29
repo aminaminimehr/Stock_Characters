@@ -19,5 +19,10 @@ outputs/**
 .env
 .pgpass
 
+# Availability plot PNGs (per-character permno-month availability through time)
+docs/gkx/availability_plots/
+docs/gkx/availability_plots_sad/
+docs/gkx/availability_plots_sisad/
+
 # Code-graph tool output (AST cache / HTML / JSON reports)
 graphify-out/
