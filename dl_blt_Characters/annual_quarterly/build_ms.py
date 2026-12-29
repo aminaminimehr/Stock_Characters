@@ -215,7 +215,7 @@ def fundq_roavol_sql() -> str:
         JOIN comp.fundq AS f ON c.gvkey = f.gvkey
         WHERE f.indfmt = 'INDL' AND f.datafmt = 'STD' AND f.popsrc = 'D' AND f.consol = 'C'
           AND f.ibq IS NOT NULL
-          AND f.datadate >= DATE '1953-01-01'
+          AND f.datadate >= DATE '1975-01-01'
           AND {sql_date_filter("f.datadate")}
     """
 
