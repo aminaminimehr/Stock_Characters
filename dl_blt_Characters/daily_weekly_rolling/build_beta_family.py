@@ -386,7 +386,7 @@ if __name__ == "__main__":
 
     print("Merging factors onto monthly alignment frame...", flush=True)
     panel = monthly.merge(factors, on=["permno", "date"], how="left")
-    panel = panel[panel["date"].dt.year >= 1980].copy()
+    panel = panel[panel["date"].dt.year >= 1957].copy()
 
     valid_mask = panel[list(BETA_FAMILY_COLUMNS)].replace([np.inf, -np.inf], np.nan).notna().any(axis=1)
     panel = panel[valid_mask].copy()
